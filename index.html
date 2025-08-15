@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tag Arena — 2 to 10 Players</title>
+  <style>
+    html,body{height:100%;margin:0;font-family:Inter,Arial,Helvetica,sans-serif;background:#0f1724;color:#e6eef8}
+    .center{display:flex;align-items:center;justify-content:center;height:100vh}
+    .card{background:#0b1220;padding:18px;border-radius:10px;box-shadow:0 8px 30px rgba(2,6,23,.7);width:420px}
+    input,button,select{width:100%;padding:10px;margin-top:8px;border-radius:6px;border:1px solid #233; background:#071022;color:#e6eef8}
+    #lobbyUI{display:none}
+    #gameUI{display:none}
+    canvas{display:block;margin:14px auto;background:#152132;border-radius:8px}
+    #playersList{background:#071427;padding:8px;border-radius:6px;max-height:120px;overflow:auto;margin-top:8px}
+    .playerRow{padding:6px;border-bottom:1px dashed rgba(255,255,255,0.03);display:flex;align-items:center;gap:8px}
+    .colorDot{width:14px;height:14px;border-radius:50%}
+    #topbar{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px}
+    .small{font-size:13px;color:#9fb0c8}
+    #status{margin-top:8px;color:#9fb0c8}
+    .muted{opacity:0.6}
+  </style>
+</head>
+<body>
+  <div id="enterNameUI" class="center">
+    <div class="card">
+      <h2>Tag Arena</h2>
+      <div class="small">Enter your player name</div>
+      <input id="nameInput" placeholder="Player123" maxlength="20" />
+      <div class="small">Optional: choose a preferred color (server may assign unique)</div>
+      <select id="colorSelect">
+        <option value="#e63946">Red</option>
+        <option value="#f3722c">Orange</option>
+        <option value="#f9c74f">Yellow</option>
+        <option value="#90be6d">Green</option>
+        <option value="#43aa8b">Teal</option>
+        <option value="#577590">Blue</option>
+        <option value="#6a4c93">Purple</option>
+        <option value="#ffb4a2">Pink</option>
+        <option value="#8d99ae">Gray</option>
+        <option value="#2a9d8f">Aqua</option>
+      </select>
+      <button id="joinBtn">Join Lobby</button>
+      <button id="localBtn" style="margin-top:6px">Play Local 2-Player</button>
+      <div id="enterHelp" class="small muted">If you leave the name empty, a random one will be assigned.</div>
+    </div>
+  </div>
+
+  <div id="lobbyUI" class="center" style="height:100vh;flex-direction:column">
+    <div class="card" style="width:700px">
+      <div id="topbar">
+        <div>
+          <strong id="lobbyTitle">Lobby</strong>
+          <div class="small">Up to 10 players per room. Match starts when host starts or automatically when timer reaches 0.</div>
+        </div>
+        <div style="width:260px">
+          <div class="small">Round timer (seconds) — host can set before start</div>
+          <input id="timerInput" type="number" min="10" max="600" value="30" />
+          <div style="display:flex;gap:8px;margin-top:6px">
+            <button id="findMatchBtn">Find Match</button>
+            <button id="createRoomBtn">Create Private Room</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:12px;margin-top:8px">
+        <div style="flex:1">
+          <div class="small">Players in room</div>
+          <div id="playersList"></div>
+
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <input id="roomInput" placeholder="Room ID (to join)" />
+            <button id="joinRoomBtn">Join</button>
+            <button id="leaveRoomBtn" disabled>Leave</button>
+          </div>
+        </div>
+
+        <div style="width:320px">
+          <div class="small">Match Controls</div>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <button id="startMatchBtn" disabled>Start Match (Host)</button>
+            <button id="toggleReadyBtn" disabled>Ready</button>
+            <button id="cancelFindBtn" disabled>Cancel Search</button>
+          </div>
+
+          <div id="status" class="small">Not connected</div>
+          <div style="height:18px"></div>
+          <div class="small">Controls: Local 2P uses same keyboard—P1: W/A/S/D, P2: Arrows. Online each player uses their own device.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="gameUI" class="center" style="flex-direction:column">
+    <div style="width:900px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <div><strong id="roomLabel">Room</strong> <span class="small" id="playersCount"></span></div>
+        <div class="small">Press Esc to return to lobby</div>
+      </div>
+      <canvas id="game" width="900" height="520"></canvas>
+    </div>
+  </div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+(function(){
+  // UI elements
+  const enterNameUI = document.getElementById('enterNameUI');
+  const lobbyUI = document.getElementById('lobbyUI');
+  const gameUI = document.getElementById('gameUI');
+  const nameInput = document.getElementById('nameInput');
+  const colorSelect = document.getElementById('colorSelect');
+  const joinBtn = document.getElementById('joinBtn');
+  const localBtn = document.getElementById('localBtn');
+  const playersList = document.getElementById('playersList');
+  const timerInput = document.getElementById('timerInput');
+  const findMatchBtn = document.getElementById('findMatchBtn');
+  const createRoomBtn = document.getElementById('createRoomBtn');
+  const roomInput = document.getElementById('roomInput');
+  const joinRoomBtn = document.getElementById('joinRoomBtn');
+  const leaveRoomBtn = document.getElementById('leaveRoomBtn');
+  const startMatchBtn = document.getElementById('startMatchBtn');
+  const toggleReadyBtn = document.getElementById('toggleReadyBtn');
+  const cancelFindBtn = document.getElementById('cancelFindBtn');
+  const statusEl = document.getElementById('status');
+  const roomLabel = document.getElementById('roomLabel');
+  const playersCount = document.getElementById('playersCount');
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+
+  // game constants
+  const R = 18;
+  const SPEED = 240;
+
+  // state
+  let socket = null;
+  let onlineMode = false, localMode = false;
+  let roomId = null, playerIndex = null; // index in room players array
+  let myName = null, myColor = null;
+  let isHost = false, isReady = false;
+  let roundTimer = 30, roundActive = false;
+  let lastTime = performance.now();
+
+  // players array max 10; each element: {id, name, color, x,y,tag,score,ready}
+  let players = [];
+
+  // local 2P players (kept for local mode only)
+  const localPlayers = [
+    {name:'P1', color:'#4AB', x: W*0.25, y: H/2, tag:false, score:0},
+    {name:'P2', color:'#B64', x: W*0.75, y: H/2, tag:true, score:0}
+  ];
+
+  // helpers
+  function randName(){ return 'Player' + Math.floor(Math.random()*900 + 100); }
+  function setStatus(t){ statusEl.textContent = t; }
+  function showEnterName(){ enterNameUI.style.display='flex'; lobbyUI.style.display='none'; gameUI.style.display='none'; }
+  function showLobby(){ enterNameUI.style.display='none'; lobbyUI.style.display='flex'; gameUI.style.display='none'; }
+  function showGame(){ enterNameUI.style.display='none'; lobbyUI.style.display='none'; gameUI.style.display='flex'; }
+  function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
+
+  // initial
+  showEnterName();
+  setStatus('Please enter your name');
+
+  // socket helpers
+  function ensureSocket(){
+    if (socket && socket.connected) return;
+    socket = io();
+    socket.on('connect', ()=> setStatus('Connected to server'));
+    socket.on('lobbyInfo', info => {
+      // update players list for current room or global lobby
+      renderPlayersList(info.players || []);
+    });
+    socket.on('roomJoined', payload => {
+      roomId = payload.room;
+      playerIndex = payload.index;
+      isHost = payload.isHost;
+      players = payload.players;
+      roundTimer = payload.roundTimer || parseInt(timerInput.value,10) || 30;
+      setStatus('Joined room '+roomId + (isHost? ' (host)':''));
+      updateLobbyControls();
+      renderPlayersList(players);
+    });
+    socket.on('roomUpdate', payload => {
+      players = payload.players;
+      roundTimer = payload.roundTimer || roundTimer;
+      renderPlayersList(players);
+    });
+    socket.on('matchStarting', payload => {
+      // payload contains initial players array and roundTimer
+      players = payload.players;
+      roundTimer = payload.roundTimer;
+      setStatus('Match starting...');
+      startGameClientSide(roundTimer);
+    });
+    socket.on('state', state => {
+      // server authoritative full state for in-game replication
+      players = state.players;
+      roundTimer = state.roundTimer;
+    });
+    socket.on('playerLeft', info => {
+      setStatus(info.msg);
+      // update players list if provided
+      if (info.players) { players = info.players; renderPlayersList(players); }
+    });
+    socket.on('errorMsg', m => setStatus(m));
+    socket.on('disconnect', ()=> setStatus('Disconnected'));
+  }
+
+  function updateLobbyControls(){
+    // update UI buttons based on host/room status
+    startMatchBtn.disabled = !(isHost && players.length >= 2);
+    toggleReadyBtn.disabled = !roomId;
+    leaveRoomBtn.disabled = !roomId;
+  }
+
+  function renderPlayersList(list){
+    playersList.innerHTML = '';
+    list.forEach((p,idx)=>{
+      const div = document.createElement('div'); div.className = 'playerRow';
+      const dot = document.createElement('div'); dot.className='colorDot'; dot.style.background = p.color || '#999';
+      div.appendChild(dot);
+      const span = document.createElement('div'); span.innerHTML = `<strong>${p.name || '—'}</strong> <div class="small">${p.id?('id:'+p.id):''} ${p.ready?'<em> (ready)</em>':''}</div>`;
+      div.appendChild(span);
+      if (isHost && idx>0){ // host can kick others (optional UI)
+        const kick = document.createElement('button'); kick.textContent='Kick'; kick.style.width='64px'; kick.onclick = ()=>{ socket.emit('kickPlayer', {room:roomId, id:p.id}); };
+        div.appendChild(kick);
+      }
+      playersList.appendChild(div);
+    });
+    playersCount.textContent = `${list.length} / 10`;
+  }
+
+  // Enter name and join lobby
+  joinBtn.onclick = ()=>{
+    myName = nameInput.value.trim() || randName();
+    myColor = colorSelect.value || '#90be6d';
+    ensureSocket();
+    socket.emit('joinLobby', {name: myName, color: myColor}, (ok, msg)=>{
+      if (!ok) { setStatus('Failed to join lobby: '+msg); return; }
+      setStatus('Joined lobby as '+myName);
+      showLobby();
+    });
+  };
+
+  // Local 2-player
+  localBtn.onclick = ()=>{
+    localMode = true; onlineMode = false; roomId = null; playerIndex = null; isHost=false;
+    showGame();
+    initLocalGame();
+  };
+
+  // Create private room
+  createRoomBtn.onclick = ()=>{
+    ensureSocket();
+    socket.emit('createRoom', {timer: parseInt(timerInput.value,10) || 30}, (ok, payload)=>{
+      if (!ok) return setStatus('Failed to create room');
+      roomId = payload.room; playerIndex = payload.index; isHost = true; players = payload.players; setStatus('Created room '+roomId+' (you are host)');
+      updateLobbyControls(); renderPlayersList(players);
+    });
+  };
+
+  // Find match (simple matchmaking)
+  findMatchBtn.onclick = ()=>{
+    ensureSocket();
+    socket.emit('findMatch', {timer: parseInt(timerInput.value,10) || 30});
+    setStatus('Searching for match...');
+    cancelFindBtn.disabled = false; findMatchBtn.disabled = true;
+  };
+  cancelFindBtn.onclick = ()=>{
+    if (socket) socket.emit('cancelFind');
+    setStatus('Search cancelled');
+    cancelFindBtn.disabled = true; findMatchBtn.disabled = false;
+  };
+
+  // Join room by id
+  joinRoomBtn.onclick = ()=>{
+    ensureSocket();
+    const r = roomInput.value.trim();
+    if (!r) return setStatus('Enter room id');
+    socket.emit('joinRoom', {room:r, name: myName, color: myColor}, (ok, payload)=>{
+      if (!ok) return setStatus('Failed to join room');
+      roomId = payload.room; playerIndex = payload.index; players = payload.players; isHost = payload.isHost;
+      setStatus('Joined room '+roomId); renderPlayersList(players); updateLobbyControls();
+    });
+  };
+
+  leaveRoomBtn.onclick = ()=>{
+    if (!socket || !roomId) return;
+    socket.emit('leaveRoom', {room:roomId});
+    roomId = null; playerIndex = null; isHost=false; players = [];
+    renderPlayersList(players);
+    updateLobbyControls();
+    setStatus('Left room');
+  };
+
+  toggleReadyBtn.onclick = ()=>{
+    if (!socket || !roomId) return;
+    isReady = !isReady;
+    socket.emit('setReady', {room:roomId, ready:isReady});
+    toggleReadyBtn.textContent = isReady? 'Unready':'Ready';
+  };
+
+  startMatchBtn.onclick = ()=>{
+    if (!socket || !roomId || !isHost) return;
+    const timer = parseInt(timerInput.value,10) || 30;
+    socket.emit('startMatch', {room:roomId, timer});
+  };
+
+  // game variables
+  let gameLoopActive = false;
+  let localGameState = null; // for local mode
+  let inputState = {}; // keys
+
+  // keyboard
+  window.addEventListener('keydown', e=>{ inputState[e.key.toLowerCase()] = true; if (e.key === 'Escape') { stopGameAndReturn(); } });
+  window.addEventListener('keyup', e=>{ inputState[e.key.toLowerCase()] = false; });
+
+  // start game client side
+  function startGameClientSide(timer){
+    roundTimer = timer || 30;
+    roundActive = true;
+    showGame();
+    gameLoopActive = true;
+    lastTime = performance.now();
+    requestAnimationFrame(loop);
+  }
+
+  // stop game and return to lobby
+  function stopGameAndReturn(){
+    gameLoopActive = false;
+    showLobby();
+    setStatus('Returned to lobby');
+  }
+
+  // in-game loop: update & render for both online and local
+  function loop(now){
+    if (!gameLoopActive) return;
+    const dt = Math.min(0.05, (now - lastTime)/1000);
+    lastTime = now;
+
+    if (localMode){
+      updateLocal(dt);
+    } else if (socket && roomId){
+      // send own input/pos to server if we are a player
+      updateOnline(dt);
+    }
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  // rendering players (supports up to 10)
+  function render(){
+    ctx.clearRect(0,0,W,H);
+    // background
+    ctx.fillStyle = '#081221'; ctx.fillRect(0,0,W,H);
+
+    const list = localMode ? localPlayers : players;
+    // draw players
+    for (let i=0;i<list.length;i++){
+      const p = list[i];
+      if (!p) continue;
+      ctx.beginPath(); ctx.arc(p.x,p.y,R,0,Math.PI*2); ctx.fillStyle = p.color || '#888'; ctx.fill();
+      // outline if tag
+      if (p.tag){ ctx.lineWidth = 4; ctx.strokeStyle = '#ffd700'; ctx.stroke(); }
+      // name above
+      ctx.fillStyle = '#fff'; ctx.font = '14px Arial'; ctx.textAlign = 'center'; ctx.fillText(p.name || ('P'+(i+1)), p.x, p.y-26);
+      // score below
+      ctx.fillStyle = '#cfe6ff'; ctx.font = '12px Arial'; ctx.fillText('Score: '+(p.score||0), p.x, p.y+32);
+    }
+
+    // timer
+    ctx.fillStyle = '#fff'; ctx.font = '18px Arial'; ctx.textAlign='left'; ctx.fillText('Time: '+Math.ceil(roundTimer), 18, 26);
+  }
+
+  // local update for 2 players
+  function initLocalGame(){
+    localPlayers[0].x = W*0.25; localPlayers[0].y = H/2; localPlayers[0].tag = false; localPlayers[0].score=0;
+    localPlayers[1].x = W*0.75; localPlayers[1].y = H/2; localPlayers[1].tag = true; localPlayers[1].score=0;
+    roundTimer = parseInt(timerInput.value,10) || 30;
+    gameLoopActive = true; lastTime = performance.now(); requestAnimationFrame(loop);
+  }
+
+  function updateLocal(dt){
+    // P1 WASD
+    let p0 = localPlayers[0]; let p1 = localPlayers[1];
+    let vx0=0, vy0=0; if (inputState['a']) vx0=-1; if (inputState['d']) vx0=1; if (inputState['w']) vy0=-1; if (inputState['s']) vy0=1;
+    let vx1=0, vy1=0; if (inputState['arrowleft']) vx1=-1; if (inputState['arrowright']) vx1=1; if (inputState['arrowup']) vy1=-1; if (inputState['arrowdown']) vy1=1;
+    p0.x += vx0 * SPEED * dt; p0.y += vy0 * SPEED * dt; p1.x += vx1 * SPEED * dt; p1.y += vy1 * SPEED * dt;
+    p0.x = clamp(p0.x, R, W-R); p0.y = clamp(p0.y, R, H-R); p1.x = clamp(p1.x, R, W-R); p1.y = clamp(p1.y, R, H-R);
+    // check collisions => tag switch
+    if (distSq(p0,p1) < (R*2-4)*(R*2-4)){
+      if (p0.tag && !p1.tag){ p0.tag=false; p1.tag=true; }
+      else if (p1.tag && !p0.tag){ p1.tag=false; p0.tag=true; }
+    }
+
+    if (roundActive){ roundTimer -= dt; if (roundTimer <= 0){ roundActive=false; const notIt = localPlayers[0].tag?1:0; localPlayers[notIt].score++; setStatus('Round ended — Scores: '+localPlayers[0].score+' - '+localPlayers[1].score); setTimeout(()=>{ roundTimer = parseInt(timerInput.value,10) || 30; roundActive=true; p0.x=W*0.25; p0.y=H/2; p1.x=W*0.75; p1.y=H/2; }, 1200); } }
+  }
+
+  function distSq(a,b){ const dx=a.x-b.x, dy=a.y-b.y; return dx*dx+dy*dy; }
+
+  // online update: send position & receive authoritative state
+  function updateOnline(dt){
+    // find our player object in players array
+    if (playerIndex === null) return;
+    const me = players[playerIndex];
+    if (!me) return;
+    // movement mapping: WASD for playerIndex 0? We'll let each client use WASD and arrows both optionally.
+    let vx=0, vy=0;
+    if (inputState['a']) vx=-1; if (inputState['d']) vx=1; if (inputState['w']) vy=-1; if (inputState['s']) vy=1;
+    if (inputState['arrowleft']) vx=-1; if (inputState['arrowright']) vx=1; if (inputState['arrowup']) vy=-1; if (inputState['arrowdown']) vy=1;
+    me.x += vx * SPEED * dt; me.y += vy * SPEED * dt;
+    me.x = clamp(me.x, R, W-R); me.y = clamp(me.y, R, H-R);
+
+    // detect collisions: if me.tag and touch others => request tag swap
+    for (let i=0;i<players.length;i++){
+      if (i===playerIndex) continue;
+      const other = players[i];
+      if (!other) continue;
+      if (distSq(me, other) < (R*2-4)*(R*2-4)){
+        if (me.tag && !other.tag){
+          socket.emit('tagAttempt', {room:roomId, from: me.id, to: other.id});
+        }
+      }
+    }
+
+    // periodically send our position
+    socket.emit('updatePos', {room:roomId, id: players[playerIndex].id, x: me.x, y: me.y});
+    // update timer locally (server authoritative will correct)
+    if (roundActive){ roundTimer -= dt; if (roundTimer <= 0){ roundActive=false; } }
+  }
+
+  // stop game when page hidden
+  document.addEventListener('visibilitychange', ()=>{ if (document.hidden && localMode) { /* pause if needed */ } });
+
+  // before unload, inform server
+  window.addEventListener('beforeunload', ()=>{ if (socket && roomId) socket.emit('leaveRoom', {room:roomId}); });
+
+  // expose for debugging
+  window._TA = { socket, players };
+})();
+</script>
+</body>
+</html>
